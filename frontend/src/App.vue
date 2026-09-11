@@ -51,30 +51,33 @@
             <option v-for="f in LANGUAGE_FAMILIES" :key="f.id" :value="f.id">{{ f.name }}</option>
           </select>
         </div>
+        <div class="flex flex-wrap items-center gap-1.5 mb-3">
+          <span class="text-xs text-slate-500">显示列</span>
+          <button v-for="col in columnDefs" :key="col.key" @click="store.toggleColumn(col.key)"
+            class="px-2 py-0.5 rounded text-xs border transition-colors"
+            :class="store.visibleColumns.includes(col.key) ? col.chip : 'border-slate-600 text-slate-500 hover:text-slate-300'">
+            {{ col.label }}
+          </button>
+          <span class="text-xs text-slate-500 ml-auto">点击表头排序 · 共 {{ store.sortedCognates.length }} 条</span>
+        </div>
         <div class="overflow-x-auto max-h-64 overflow-y-auto">
           <table class="w-full text-xs">
             <thead class="sticky top-0 bg-slate-700">
               <tr>
-                <th class="px-2 py-2 text-left text-slate-300">词根</th>
-                <th class="px-2 py-2 text-left text-slate-300">含义</th>
-                <th class="px-2 py-2 text-left text-cyan-400">英语</th>
-                <th class="px-2 py-2 text-left text-blue-400">法语</th>
-                <th class="px-2 py-2 text-left text-green-400">德语</th>
-                <th class="px-2 py-2 text-left text-orange-400">西班牙语</th>
-                <th class="px-2 py-2 text-left text-purple-400">俄语</th>
-                <th class="px-2 py-2 text-left text-yellow-400">拉丁语</th>
+                <th v-for="col in visibleColumnDefs" :key="col.key" @click="store.toggleSort(col.key)"
+                  class="px-2 py-2 text-left cursor-pointer select-none whitespace-nowrap hover:bg-slate-600"
+                  :class="col.header">
+                  {{ col.label }}
+                  <span v-if="store.sortKey === col.key" class="text-[10px]">{{ store.sortDir === 'asc' ? '▲' : '▼' }}</span>
+                  <span v-else class="text-[10px] text-slate-500">⇅</span>
+                </th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="cs in store.filteredCognates" :key="cs.root" class="border-t border-slate-700 hover:bg-slate-700">
-                <td class="px-2 py-1.5 font-mono text-slate-200 font-bold">{{ cs.root }}</td>
-                <td class="px-2 py-1.5 text-slate-400">{{ cs.meaning }}</td>
-                <td class="px-2 py-1.5 font-mono text-cyan-300">{{ cs.languages['英语'] || '—' }}</td>
-                <td class="px-2 py-1.5 font-mono text-blue-300">{{ cs.languages['法语'] || '—' }}</td>
-                <td class="px-2 py-1.5 font-mono text-green-300">{{ cs.languages['德语'] || '—' }}</td>
-                <td class="px-2 py-1.5 font-mono text-orange-300">{{ cs.languages['西班牙语'] || '—' }}</td>
-                <td class="px-2 py-1.5 font-mono text-purple-300">{{ cs.languages['俄语'] || '—' }}</td>
-                <td class="px-2 py-1.5 font-mono text-yellow-300">{{ cs.languages['拉丁语'] || '—' }}</td>
+              <tr v-for="cs in store.sortedCognates" :key="cs.root" class="border-t border-slate-700 hover:bg-slate-700">
+                <td v-for="col in visibleColumnDefs" :key="col.key" class="px-2 py-1.5" :class="col.cell">
+                  {{ store.cellText(cs, col.key) || '—' }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -85,13 +88,43 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import * as d3 from 'd3'
-import { useEtymologyStore, LANGUAGE_FAMILIES } from './store/etymology'
+import { useEtymologyStore, LANGUAGE_FAMILIES, LANGUAGE_COLUMNS } from './store/etymology'
 
 const store = useEtymologyStore()
 const svgRef = ref<SVGSVGElement | null>(null)
 const COLORS: Record<string, string> = { ie: '#3b82f6', st: '#22c55e', aa: '#f59e0b', ural: '#8b5cf6' }
+
+// 对照表列定义：固定列 + 语言列（颜色沿用原硬编码配色，未知语言用回退色板）
+interface ColumnStyle { header: string; cell: string; chip: string }
+interface ColumnDef extends ColumnStyle { key: string; label: string }
+
+const LANG_STYLES: Record<string, ColumnStyle> = {
+  '英语': { header: 'text-cyan-400', cell: 'font-mono text-cyan-300', chip: 'border-cyan-500 text-cyan-300 bg-cyan-500/10' },
+  '法语': { header: 'text-blue-400', cell: 'font-mono text-blue-300', chip: 'border-blue-500 text-blue-300 bg-blue-500/10' },
+  '德语': { header: 'text-green-400', cell: 'font-mono text-green-300', chip: 'border-green-500 text-green-300 bg-green-500/10' },
+  '西班牙语': { header: 'text-orange-400', cell: 'font-mono text-orange-300', chip: 'border-orange-500 text-orange-300 bg-orange-500/10' },
+  '俄语': { header: 'text-purple-400', cell: 'font-mono text-purple-300', chip: 'border-purple-500 text-purple-300 bg-purple-500/10' },
+  '拉丁语': { header: 'text-yellow-400', cell: 'font-mono text-yellow-300', chip: 'border-yellow-500 text-yellow-300 bg-yellow-500/10' },
+}
+const FALLBACK_STYLES: ColumnStyle[] = [
+  { header: 'text-rose-400', cell: 'font-mono text-rose-300', chip: 'border-rose-500 text-rose-300 bg-rose-500/10' },
+  { header: 'text-emerald-400', cell: 'font-mono text-emerald-300', chip: 'border-emerald-500 text-emerald-300 bg-emerald-500/10' },
+  { header: 'text-sky-400', cell: 'font-mono text-sky-300', chip: 'border-sky-500 text-sky-300 bg-sky-500/10' },
+  { header: 'text-fuchsia-400', cell: 'font-mono text-fuchsia-300', chip: 'border-fuchsia-500 text-fuchsia-300 bg-fuchsia-500/10' },
+]
+const BASE_STYLE: ColumnStyle = { header: 'text-slate-300', cell: '', chip: 'border-slate-400 text-slate-200 bg-slate-500/10' }
+
+const columnDefs: ColumnDef[] = [
+  { key: 'root', label: '词根', ...BASE_STYLE, cell: 'font-mono text-slate-200 font-bold' },
+  { key: 'meaning', label: '含义', ...BASE_STYLE, cell: 'text-slate-400' },
+  ...LANGUAGE_COLUMNS.map((lang, i): ColumnDef => {
+    const s = LANG_STYLES[lang] || FALLBACK_STYLES[i % FALLBACK_STYLES.length]
+    return { key: lang, label: lang, ...s }
+  }),
+]
+const visibleColumnDefs = computed(() => columnDefs.filter(c => store.visibleColumns.includes(c.key)))
 
 function drawGraph() {
   if (!svgRef.value) return
